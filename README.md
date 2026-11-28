@@ -16,11 +16,13 @@ Continue developing this project in the [Lovable editor](https://lovable.dev/pro
 
 Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
 
-```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
+**Full local setup (storefront + API + database):** see
+[docs/getting-started.md](docs/getting-started.md).
 
-one change
+Quick start, if everything is already set up:
+
+```sh
+docker compose -f infrastructure/docker-compose.yml up -d db redis mailpit
+cd apps/api && npm run start:dev     # terminal 1, API on :4000
+npm run dev                          # terminal 2 (repo root), storefront on :8080
 ```
