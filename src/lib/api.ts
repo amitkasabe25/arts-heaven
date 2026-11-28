@@ -202,6 +202,13 @@ async function requestEnvelope<T>(
   config: RequestConfig = {},
 ): Promise<ApiEnvelope<T>> {
   const { body, guest = true, retried = false, headers: configHeaders, ...rest } = config;
+
+  // Access tokens are memory-only, so a reload starts with no token even when
+  // a valid refresh token is stored. Restore it before issuing the request:
+  // otherwise /cart returns 200 for the guest token (empty cart) instead of
+  // 401, so the retry path below never runs and authenticated data looks empty.
+  if (!accessToken && getRefreshToken()) await refreshAccessToken();
+
   const headers = new Headers(configHeaders);
   const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
   if (body !== undefined && !isFormData && !headers.has("Content-Type")) {
