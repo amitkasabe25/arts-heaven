@@ -18,6 +18,8 @@ import {
   useProducts,
   usePublicSettings,
   useRegister,
+  useRequestPhoneOtp,
+  useVerifyPhoneOtp,
   useSlots,
   useUpdateProfile,
   useWraps,
@@ -168,6 +170,8 @@ interface StoreValue {
   user: ReturnType<typeof useMe>["data"];
   isAuthenticated: boolean;
   login: (email: string, password: string, admin?: boolean) => Promise<void>;
+  requestPhoneOtp: (phone: string) => Promise<void>;
+  loginWithPhone: (phone: string, code: string) => Promise<void>;
   register: (input: {
     name: string;
     email: string;
@@ -223,6 +227,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const cartMutations = useCartMutations();
   const placeOrderMutation = usePlaceOrder();
   const loginMutation = useLogin();
+  const requestOtpMutation = useRequestPhoneOtp();
+  const verifyOtpMutation = useVerifyPhoneOtp();
   const registerMutation = useRegister();
   const logoutMutation = useLogout();
   const profileMutation = useUpdateProfile();
@@ -450,6 +456,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [loginMutation, refresh],
   );
 
+  const requestPhoneOtp = useCallback(
+    async (phone: string) => {
+      await requestOtpMutation.mutateAsync(phone);
+    },
+    [requestOtpMutation],
+  );
+
+  const loginWithPhone = useCallback(
+    async (phone: string, code: string) => {
+      await verifyOtpMutation.mutateAsync({ phone, code });
+      refresh();
+    },
+    [refresh, verifyOtpMutation],
+  );
+
   const register = useCallback(
     async (input: { name: string; email: string; password: string; phone?: string }) => {
       await registerMutation.mutateAsync(input);
@@ -484,6 +505,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       user: meQuery.data ?? undefined,
       isAuthenticated: !!token && !!meQuery.data,
       login,
+      requestPhoneOtp,
+      loginWithPhone,
       register,
       logout,
       addToCart,
@@ -517,6 +540,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       meQuery.data,
       token,
       login,
+      requestPhoneOtp,
+      loginWithPhone,
       register,
       logout,
       addToCart,

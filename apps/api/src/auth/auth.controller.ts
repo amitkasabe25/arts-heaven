@@ -10,6 +10,7 @@ import { Roles } from '../common/decorators/access.decorator';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
+import { RequestPhoneOtpDto, VerifyPhoneOtpDto } from './dto/phone-otp.dto';
 import {
   ChangePasswordDto,
   ForgotPasswordDto,
@@ -47,6 +48,24 @@ export class AuthController {
   @ApiMessage('Signed in successfully')
   login(@Body() dto: LoginDto, @Req() request: Request) {
     return this.auth.login(dto, request);
+  }
+
+  @Public()
+  @Post('phone/request-otp')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 300_000 } })
+  @ApiMessage('If the number is valid, a verification code has been sent')
+  requestPhoneOtp(@Body() dto: RequestPhoneOtpDto) {
+    return this.auth.requestPhoneOtp(dto.phone);
+  }
+
+  @Public()
+  @Post('phone/verify-otp')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 300_000 } })
+  @ApiMessage('Phone verified successfully')
+  verifyPhoneOtp(@Body() dto: VerifyPhoneOtpDto, @Req() request: Request) {
+    return this.auth.verifyPhoneOtp(dto.phone, dto.code, request);
   }
 
   @Public()

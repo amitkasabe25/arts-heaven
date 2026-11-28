@@ -1,8 +1,9 @@
 import { Inject, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import type { Request } from 'express';
-import { RoleName } from '@prisma/client';
+import { RoleName, User } from '@prisma/client';
 import { AuthUser } from '../common/decorators/current-user.decorator';
+import { PhoneOtpService } from './phone-otp.service';
 import { UsersService } from '../users/users.service';
 import { invalidCredentials } from './auth.errors';
 import {
@@ -21,6 +22,7 @@ export class AuthService {
   constructor(
     private readonly users: UsersService,
     private readonly tokens: TokenService,
+    private readonly otp: PhoneOtpService,
     @Inject('NOTIFICATION_QUEUE') private readonly notificationQueue: Queue,
   ) {}
 
@@ -39,31 +41,28 @@ export class AuthService {
     const user = await this.users.findByEmail(input.email);
     if (!user || !(await this.users.verifyPassword(input.password, user.passwordHash)))
       throw invalidCredentials();
-    if (!user.isActive) throw new UnauthorizedException('This account is disabled');
+    return this.sessionFor(user, request, staffOnly);
+  }
 
-    const access = await this.tokens.signAccess(user.id, user.email);
-    const refresh = await this.tokens.issueRefresh(user.id, request);
-    const accessInfo = await this.users.findWithAccess(user.id);
-    const roles = accessInfo?.roles.map((role) => role.name) ?? [];
-    const permissions = [...new Set(accessInfo?.roles.flatMap((role) => role.permissions.map((p) => p.key)) ?? [])];
+  async requestPhoneOtp(phone: string) {
+    return this.otp.request(phone);
+  }
 
-    if (staffOnly && !roles.some((role) => role !== RoleName.CUSTOMER))
-      throw new UnauthorizedException('Administrator access required');
+  /** Customer sign-in with a phone number and one-time code — no password. */
+  async verifyPhoneOtp(phone: string, code: string, request?: Request) {
+    await this.otp.verify(phone, code);
 
-    return {
-      accessToken: access,
-      refreshToken: refresh,
-      tokenType: 'Bearer',
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        phone: user.phone,
-        roles,
-        permissions,
-        emailVerified: !!user.emailVerifiedAt,
-      },
-    };
+    let user = await this.users.findByPhone(phone);
+    if (!user) {
+      user = await this.users.createPhoneCustomer(phone);
+    } else {
+      const access = await this.users.findWithAccess(user.id);
+      if (access?.roles.some((role) => role.name !== RoleName.CUSTOMER))
+        throw new UnauthorizedException('Use your staff credentials to sign in');
+      if (!user.phoneVerifiedAt) await this.users.markPhoneVerified(user.id);
+    }
+
+    return this.sessionFor(user, request);
   }
 
   async refresh(refreshToken: string, request?: Request) {
@@ -117,8 +116,41 @@ export class AuthService {
       id: user.id,
       email: user.email,
       name: user.name,
+      phone: user.phone,
+      phoneVerified: !!user.phoneVerifiedAt,
       roles: user.roles.map((role) => role.name),
       permissions: [...new Set(user.roles.flatMap((role) => role.permissions.map((p) => p.key)))],
+    };
+  }
+
+  private async sessionFor(user: User, request?: Request, staffOnly = false) {
+    if (!user.isActive) throw new UnauthorizedException('This account is disabled');
+
+    const access = await this.tokens.signAccess(user.id, user.email);
+    const refresh = await this.tokens.issueRefresh(user.id, request);
+    const accessInfo = await this.users.findWithAccess(user.id);
+    const roles = accessInfo?.roles.map((role) => role.name) ?? [];
+    const permissions = [
+      ...new Set(accessInfo?.roles.flatMap((role) => role.permissions.map((p) => p.key)) ?? []),
+    ];
+
+    if (staffOnly && !roles.some((role) => role !== RoleName.CUSTOMER))
+      throw new UnauthorizedException('Administrator access required');
+
+    return {
+      accessToken: access,
+      refreshToken: refresh,
+      tokenType: 'Bearer',
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        phone: user.phone,
+        roles,
+        permissions,
+        emailVerified: !!user.emailVerifiedAt,
+        phoneVerified: !!user.phoneVerifiedAt,
+      },
     };
   }
 

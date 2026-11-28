@@ -6,7 +6,6 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/site/PageHeader";
 import { Button } from "@/components/ui/button";
 import { useStore } from "@/lib/store";
-import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/account")({
   head: () => ({
@@ -20,11 +19,19 @@ export const Route = createFileRoute("/account")({
 });
 
 function AccountPage() {
-  const { isAuthenticated, user, profile, orders, login, register, logout, setProfile } =
-    useStore();
+  const {
+    isAuthenticated,
+    user,
+    profile,
+    orders,
+    requestPhoneOtp,
+    loginWithPhone,
+    logout,
+    setProfile,
+  } = useStore();
 
   if (!isAuthenticated) {
-    return <AuthForms onLogin={login} onRegister={register} />;
+    return <AuthForms requestPhoneOtp={requestPhoneOtp} loginWithPhone={loginWithPhone} />;
   }
 
   return (
@@ -64,14 +71,16 @@ function AccountPage() {
                   className="mt-1.5 h-11 w-full rounded-2xl border border-input bg-background px-4 outline-none focus:border-primary"
                 />
               </label>
-              <label className="text-sm font-medium">
-                Email
-                <input
-                  value={user?.email ?? profile.email}
-                  readOnly
-                  className="mt-1.5 h-11 w-full rounded-2xl border border-input bg-secondary px-4 text-muted-foreground"
-                />
-              </label>
+              {(user?.email || profile.email !== "you@example.com") && (
+                <label className="text-sm font-medium">
+                  Email
+                  <input
+                    value={user?.email ?? profile.email}
+                    readOnly
+                    className="mt-1.5 h-11 w-full rounded-2xl border border-input bg-secondary px-4 text-muted-foreground"
+                  />
+                </label>
+              )}
               <label className="text-sm font-medium">
                 Phone
                 <input
@@ -171,43 +180,50 @@ function AccountPage() {
   );
 }
 
+const PHONE_RE = /^[6-9]\d{9}$/;
+
 function AuthForms({
-  onLogin,
-  onRegister,
+  requestPhoneOtp,
+  loginWithPhone,
 }: {
-  onLogin: (email: string, password: string) => Promise<void>;
-  onRegister: (input: {
-    name: string;
-    email: string;
-    password: string;
-    phone?: string;
-  }) => Promise<void>;
+  requestPhoneOtp: (phone: string) => Promise<void>;
+  loginWithPhone: (phone: string, code: string) => Promise<void>;
 }) {
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [step, setStep] = useState<"phone" | "code">("phone");
+  const [phone, setPhone] = useState("");
+  const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
+  const requestCode = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const email = String(form.get("email") ?? "");
-    const password = String(form.get("password") ?? "");
+    if (!PHONE_RE.test(phone)) {
+      toast.error("Enter a valid 10-digit mobile number.");
+      return;
+    }
     setBusy(true);
     try {
-      if (mode === "login") {
-        await onLogin(email, password);
-        toast.success("Welcome back");
-      } else {
-        await onRegister({
-          name: String(form.get("name") ?? ""),
-          email,
-          password,
-          ...(String(form.get("phone") ?? "") ? { phone: String(form.get("phone")) } : {}),
-        });
-        toast.success("Account created — please sign in");
-        setMode("login");
-      }
+      await requestPhoneOtp(phone);
+      setStep("code");
+      toast.success("We've sent a 6-digit code to your number");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Authentication failed");
+      toast.error(error instanceof Error ? error.message : "Could not send the code");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const verify = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!/^\d{6}$/.test(code)) {
+      toast.error("Enter the 6-digit code we sent you.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await loginWithPhone(phone, code);
+      toast.success("Welcome to Artsheaven");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not verify the code");
     } finally {
       setBusy(false);
     }
@@ -222,71 +238,71 @@ function AuthForms({
             Your <em>account</em>
           </>
         }
-        intro="Sign in to see your orders, save addresses and check out faster."
+        intro="Just your phone number — no password to remember."
       />
       <div className="container-page py-12">
         <div className="mx-auto max-w-md rounded-3xl border border-border bg-card p-6 md:p-8">
-          <div className="mb-6 grid grid-cols-2 gap-2 rounded-full bg-secondary p-1">
-            {(["login", "register"] as const).map((item) => (
-              <button
-                key={item}
-                type="button"
-                onClick={() => setMode(item)}
-                className={cn(
-                  "rounded-full py-2 text-sm font-medium capitalize transition",
-                  mode === item ? "bg-card text-plum shadow-soft" : "text-muted-foreground",
-                )}
-              >
-                {item}
-              </button>
-            ))}
-          </div>
-          <form onSubmit={(e) => void submit(e)} className="space-y-4">
-            {mode === "register" && (
+          {step === "phone" ? (
+            <form onSubmit={(e) => void requestCode(e)} className="space-y-4">
               <label className="block text-sm font-medium">
-                Name
-                <input
-                  name="name"
-                  required
-                  className="mt-1.5 h-11 w-full rounded-2xl border border-input bg-background px-4 outline-none focus:border-primary"
-                />
+                Mobile number
+                <div className="mt-1.5 flex items-center rounded-2xl border border-input bg-background px-4 focus-within:border-primary">
+                  <span className="text-muted-foreground">+91</span>
+                  <input
+                    name="phone"
+                    inputMode="numeric"
+                    autoComplete="tel-national"
+                    maxLength={10}
+                    placeholder="9876543210"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                    className="h-11 w-full bg-transparent px-2 outline-none"
+                    autoFocus
+                  />
+                </div>
               </label>
-            )}
-            <label className="block text-sm font-medium">
-              Email
-              <input
-                name="email"
-                type="email"
-                required
-                autoComplete="email"
-                className="mt-1.5 h-11 w-full rounded-2xl border border-input bg-background px-4 outline-none focus:border-primary"
-              />
-            </label>
-            {mode === "register" && (
+              <p className="text-xs text-muted-foreground">
+                We'll send you a one-time code to sign in or create your account.
+              </p>
+              <Button type="submit" variant="hero" size="lg" className="w-full" disabled={busy}>
+                {busy ? "Sending…" : "Send me a code"}
+              </Button>
+            </form>
+          ) : (
+            <form onSubmit={(e) => void verify(e)} className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                Enter the 6-digit code sent to{" "}
+                <strong className="text-foreground">+91 {phone}</strong>.
+              </p>
               <label className="block text-sm font-medium">
-                Phone <span className="font-normal text-muted-foreground">(optional)</span>
+                Verification code
                 <input
-                  name="phone"
+                  name="code"
                   inputMode="numeric"
-                  className="mt-1.5 h-11 w-full rounded-2xl border border-input bg-background px-4 outline-none focus:border-primary"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  placeholder="000000"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  className="mt-1.5 h-11 w-full rounded-2xl border border-input bg-background px-4 text-center text-lg tracking-[0.4em] outline-none focus:border-primary"
+                  autoFocus
                 />
               </label>
-            )}
-            <label className="block text-sm font-medium">
-              Password
-              <input
-                name="password"
-                type="password"
-                required
-                minLength={8}
-                autoComplete={mode === "login" ? "current-password" : "new-password"}
-                className="mt-1.5 h-11 w-full rounded-2xl border border-input bg-background px-4 outline-none focus:border-primary"
-              />
-            </label>
-            <Button type="submit" variant="hero" size="lg" className="w-full" disabled={busy}>
-              {busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}
-            </Button>
-          </form>
+              <Button type="submit" variant="hero" size="lg" className="w-full" disabled={busy}>
+                {busy ? "Verifying…" : "Verify & sign in"}
+              </Button>
+              <button
+                type="button"
+                onClick={() => {
+                  setStep("phone");
+                  setCode("");
+                }}
+                className="w-full text-center text-sm text-muted-foreground hover:text-foreground"
+              >
+                Use a different number
+              </button>
+            </form>
+          )}
         </div>
       </div>
     </>

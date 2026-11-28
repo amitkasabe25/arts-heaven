@@ -227,10 +227,11 @@ export class CheckoutService {
       const customer = userId
         ? await this.prisma.user.findUniqueOrThrow({ where: { id: userId } })
         : null;
-      const customerEmail = customer?.email ?? dto.customerEmail;
+      // Phone is the customer identity; email is optional and only used as a
+      // prefill for payment providers when an older account has one.
+      const customerEmail = customer?.email ?? dto.customerEmail ?? null;
       const customerPhone = customer?.phone ?? dto.customerPhone;
-      if (!customerEmail || !customerPhone)
-        throw new BadRequestException('Customer email and phone are required');
+      if (!customerPhone) throw new BadRequestException('Customer phone is required');
 
       const deliveryDate = dto.deliveryDate
         ? new Date(`${dto.deliveryDate}T12:00:00Z`)
@@ -323,7 +324,7 @@ export class CheckoutService {
       await this.notifications.notify('ORDER_CONFIRMATION', {
         userId,
         orderId: result.id,
-        email: customerEmail,
+        email: customerEmail ?? undefined,
         data: { orderNumber: result.orderNumber, total: number(result.total) },
       });
 

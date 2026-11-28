@@ -30,6 +30,8 @@ export class AccessTokenStrategy extends PassportStrategy(Strategy, 'jwt') {
       id: user.id,
       email: user.email,
       name: user.name,
+      phone: user.phone,
+      phoneVerified: !!user.phoneVerifiedAt,
       roles: user.roles.map((role) => role.name),
       permissions: [...new Set(user.roles.flatMap((role) => role.permissions.map((p) => p.key)))],
     };

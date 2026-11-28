@@ -53,9 +53,8 @@ const PAYMENT_METHODS = [
 }>;
 
 interface FormState {
-  customerName: string;
-  customerEmail: string;
   customerPhone: string;
+  otpCode: string;
   recipientName: string;
   recipientPhone: string;
   address: string;
@@ -85,14 +84,18 @@ function latestDate(): string {
 }
 
 const PHONE_RE = /^[6-9]\d{9}$/;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PIN_RE = /^[1-9]\d{5}$/;
 
-function validate(f: FormState, validSlotIds: string[]): Errors {
+function validate(
+  f: FormState,
+  validSlotIds: string[],
+  otpCode: string,
+  phoneVerified: boolean,
+): Errors {
   const e: Errors = {};
-  if (f.customerName.trim().length < 2) e.customerName = "Enter your name.";
-  if (!EMAIL_RE.test(f.customerEmail.trim())) e.customerEmail = "Enter a valid email.";
   if (!PHONE_RE.test(f.customerPhone)) e.customerPhone = "Enter a 10-digit mobile number.";
+  if (!phoneVerified && !/^\d{6}$/.test(otpCode))
+    e.otpCode = "Verify your number with the 6-digit code.";
   if (f.recipientName.trim().length < 2) e.recipientName = "Who is this gift for?";
   if (!PHONE_RE.test(f.recipientPhone)) e.recipientPhone = "Enter a 10-digit mobile number.";
   if (f.address.trim().length < 8) e.address = "Enter the full street address.";
@@ -148,6 +151,9 @@ function CheckoutPage() {
     placeOrder,
     setProfile,
     isAuthenticated,
+    user,
+    requestPhoneOtp,
+    loginWithPhone,
   } = useStore();
   const navigate = useNavigate();
   const { mutateAsync: requestQuote } = useCheckoutQuote();
@@ -155,9 +161,8 @@ function CheckoutPage() {
   const verifyPayment = useVerifyPayment();
 
   const [form, setForm] = useState<FormState>(() => ({
-    customerName: "",
-    customerEmail: "",
     customerPhone: "",
+    otpCode: "",
     recipientName: "",
     recipientPhone: "",
     address: "",
@@ -171,6 +176,14 @@ function CheckoutPage() {
   const [errors, setErrors] = useState<Errors>({});
   const [submitting, setSubmitting] = useState(false);
   const [quote, setQuote] = useState<ApiCheckoutQuote | null>(null);
+  const [otpSent, setOtpSent] = useState(false);
+  const [sendingOtp, setSendingOtp] = useState(false);
+  const [verifiedPhone, setVerifiedPhone] = useState("");
+
+  const phoneVerified =
+    !!form.customerPhone &&
+    (verifiedPhone === form.customerPhone ||
+      (isAuthenticated && !!user?.phoneVerified && user.phone === form.customerPhone));
 
   useEffect(() => {
     if (!hydrated) return;
@@ -179,9 +192,7 @@ function CheckoutPage() {
       ...f,
       date: f.date || earliestDate(),
       slotId: f.slotId || slots[0]?.id || "",
-      customerName: f.customerName || (profile.name === "Guest Gifter" ? "" : profile.name),
-      customerEmail: f.customerEmail || (profile.email === "you@example.com" ? "" : profile.email),
-      customerPhone: f.customerPhone || profile.phone,
+      customerPhone: f.customerPhone || profile.phone || user?.phone || "",
       ...(addr && !f.address
         ? {
             recipientName: addr.name,
@@ -192,7 +203,7 @@ function CheckoutPage() {
           }
         : {}),
     }));
-  }, [hydrated, profile, slots]);
+  }, [hydrated, profile, slots, user?.phone]);
 
   const wrap = wraps.find((w) => w.id === gift.wrapId);
   const slot = slots.find((s) => s.id === form.slotId);
@@ -254,6 +265,48 @@ function CheckoutPage() {
     setForm((f) => ({ ...f, [key]: value }));
     if (errors[key]) setErrors((e) => ({ ...e, [key]: undefined }));
     if (key === "pincode" || key === "date" || key === "slotId") setQuote(null);
+    if (key === "customerPhone") {
+      setOtpSent(false);
+      setVerifiedPhone("");
+      setForm((f) => ({ ...f, otpCode: "" }));
+    }
+  };
+
+  const sendOtp = async () => {
+    if (!PHONE_RE.test(form.customerPhone)) {
+      setErrors((e) => ({ ...e, customerPhone: "Enter a 10-digit mobile number." }));
+      toast.error("Enter a valid mobile number first.");
+      return;
+    }
+    setSendingOtp(true);
+    try {
+      await requestPhoneOtp(form.customerPhone);
+      setOtpSent(true);
+      setErrors((e) => ({ ...e, otpCode: undefined }));
+      toast.success("Code sent to your mobile number");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not send the code");
+    } finally {
+      setSendingOtp(false);
+    }
+  };
+
+  const verifyOtp = async () => {
+    if (!/^\d{6}$/.test(form.otpCode)) {
+      setErrors((e) => ({ ...e, otpCode: "Enter the 6-digit code." }));
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await loginWithPhone(form.customerPhone, form.otpCode);
+      setVerifiedPhone(form.customerPhone);
+      setErrors((e) => ({ ...e, otpCode: undefined }));
+      toast.success("Mobile number verified");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not verify the code");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   if (!hydrated) return <div className="container-page h-[70vh]" />;
@@ -368,6 +421,8 @@ function CheckoutPage() {
     const found = validate(
       form,
       slots.map((s) => s.id),
+      form.otpCode,
+      phoneVerified,
     );
     setErrors(found);
     const first = Object.keys(found)[0];
@@ -393,7 +448,6 @@ function CheckoutPage() {
         ...(selectedSlot ? { slotId: selectedSlot.serverId } : {}),
         ...(selectedWrap ? { giftWrapId: selectedWrap.serverId } : {}),
         ...(cartCouponCode ? {} : {}),
-        customerEmail: form.customerEmail.trim(),
         customerPhone: form.customerPhone,
         recipientName: form.recipientName.trim(),
         recipientPhone: form.recipientPhone,
@@ -430,44 +484,72 @@ function CheckoutPage() {
         className="mt-8 grid gap-10 lg:grid-cols-[1fr_24rem] lg:gap-12"
       >
         <div className="min-w-0 space-y-6">
-          <Section step={1} title="Your details">
+          <Section step={1} title="Verify with your mobile">
+            <p className="mb-4 text-sm text-muted-foreground">
+              No sign-up or password needed. Enter your mobile number and we'll send you a one-time
+              code.
+            </p>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field
-                id="customerName"
-                label="Full name"
-                error={errors.customerName}
-                className="sm:col-span-2"
-              >
-                <Input
-                  id="f-customerName"
-                  autoComplete="name"
-                  value={form.customerName}
-                  onChange={(v) => set("customerName", v)}
-                  invalid={!!errors.customerName}
-                />
-              </Field>
-              <Field id="customerEmail" label="Email" error={errors.customerEmail}>
-                <Input
-                  id="f-customerEmail"
-                  type="email"
-                  autoComplete="email"
-                  value={form.customerEmail}
-                  onChange={(v) => set("customerEmail", v)}
-                  invalid={!!errors.customerEmail}
-                />
-              </Field>
-              <Field id="customerPhone" label="Mobile" error={errors.customerPhone}>
+              <Field id="customerPhone" label="Mobile number" error={errors.customerPhone}>
                 <Input
                   id="f-customerPhone"
                   inputMode="numeric"
-                  autoComplete="tel"
+                  autoComplete="tel-national"
                   maxLength={10}
+                  placeholder="9876543210"
                   value={form.customerPhone}
-                  onChange={(v) => set("customerPhone", v.replace(/\D/g, ""))}
+                  onChange={(v) => set("customerPhone", v.replace(/\D/g, "").slice(0, 10))}
                   invalid={!!errors.customerPhone}
                 />
               </Field>
+              <div className="flex items-end">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-11 w-full"
+                  onClick={() => void sendOtp()}
+                  disabled={sendingOtp || phoneVerified}
+                >
+                  {sendingOtp ? "Sending…" : otpSent ? "Resend code" : "Send code"}
+                </Button>
+              </div>
+              {otpSent && !phoneVerified && (
+                <Field
+                  id="otpCode"
+                  label="6-digit code"
+                  error={errors.otpCode}
+                  className="sm:col-span-2"
+                >
+                  <div className="flex gap-2">
+                    <Input
+                      id="f-otpCode"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      placeholder="000000"
+                      value={form.otpCode}
+                      onChange={(v) => set("otpCode", v.replace(/\D/g, "").slice(0, 6))}
+                      invalid={!!errors.otpCode}
+                      className="text-center text-lg tracking-[0.4em]"
+                    />
+                    <Button
+                      type="button"
+                      variant="hero"
+                      className="h-11 shrink-0"
+                      onClick={() => void verifyOtp()}
+                      disabled={submitting}
+                    >
+                      {submitting ? "Checking…" : "Verify"}
+                    </Button>
+                  </div>
+                </Field>
+              )}
             </div>
+            {phoneVerified && (
+              <p className="mt-4 rounded-2xl bg-success/10 p-3 text-sm text-success">
+                ✓ +91 {form.customerPhone} verified — you're ready to order.
+              </p>
+            )}
           </Section>
 
           <Section step={2} title="Deliver to">

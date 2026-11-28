@@ -140,11 +140,14 @@ enum UploadOwnerType {
 
 model User {
   id              String    @id @default(cuid())
-  email           String    @unique
+  // Legacy email/password staff accounts keep these fields; phone-only
+  // customers have neither and sign in with a one-time code instead.
+  email           String?   @unique
   name            String
-  phone           String?
-  passwordHash    String
+  phone           String?   @unique
+  passwordHash    String?
   emailVerifiedAt DateTime?
+  phoneVerifiedAt DateTime?
   isActive        Boolean   @default(true)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
@@ -165,7 +168,21 @@ model User {
   deletedAt            DateTime?
 
   @@index([email])
+  @@index([phone])
   @@index([isActive])
+}
+
+/** Short-lived, single-use phone verification codes. */
+model PhoneOtpChallenge {
+  id         String    @id @default(cuid())
+  phone      String
+  codeHash   String
+  expiresAt  DateTime
+  attempts   Int       @default(0)
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([phone, createdAt])
 }
 
 model Role {

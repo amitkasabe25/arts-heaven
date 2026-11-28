@@ -161,11 +161,13 @@ export interface ApiDeliverySlot {
 
 export interface ApiAuthUser {
   id: string;
-  email: string;
+  email: string | null;
   name: string;
   phone?: string | null;
   roles: string[];
   permissions: string[];
+  emailVerified?: boolean;
+  phoneVerified?: boolean;
 }
 
 export interface ApiAuthSession {

@@ -17,12 +17,17 @@ export class UsersService {
     return bcrypt.hash(password, this.config.get('BCRYPT_ROUNDS', { infer: true }));
   }
 
-  async verifyPassword(password: string, hash: string): Promise<boolean> {
+  async verifyPassword(password: string, hash: string | null): Promise<boolean> {
+    if (!hash) return false;
     return bcrypt.compare(password, hash);
   }
 
   async findByEmail(email: string): Promise<User | null> {
     return this.prisma.user.findUnique({ where: { email: email.toLowerCase().trim() } });
+  }
+
+  async findByPhone(phone: string): Promise<User | null> {
+    return this.prisma.user.findUnique({ where: { phone } });
   }
 
   async findById(id: string): Promise<User | null> {
@@ -39,6 +44,7 @@ export class UsersService {
         phone: true,
         isActive: true,
         emailVerifiedAt: true,
+        phoneVerifiedAt: true,
         roles: { select: { name: true, permissions: { select: { key: true } } } },
       },
     });
@@ -61,6 +67,45 @@ export class UsersService {
         passwordHash: await this.hashPassword(input.password),
         roles: { connect: { id: customerRole.id } },
       },
+    });
+  }
+
+  /**
+   * Phone-only customer. Email and password stay empty — the verified phone
+   * number is the account identity. Concurrent first logins can race, so a
+   * unique-constraint failure re-reads the existing row.
+   */
+  async createPhoneCustomer(phone: string): Promise<User> {
+    const existing = await this.findByPhone(phone);
+    if (existing) return existing;
+
+    const customerRole = await this.prisma.role.findUnique({
+      where: { name: RoleName.CUSTOMER },
+    });
+    if (!customerRole) throw new ConflictException('Customer role is not configured');
+
+    try {
+      return await this.prisma.user.create({
+        data: {
+          phone,
+          name: `Customer ${phone.slice(-4)}`,
+          phoneVerifiedAt: new Date(),
+          roles: { connect: { id: customerRole.id } },
+        },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const raced = await this.findByPhone(phone);
+        if (raced) return raced;
+      }
+      throw error;
+    }
+  }
+
+  async markPhoneVerified(userId: string): Promise<void> {
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { phoneVerifiedAt: new Date() },
     });
   }
 
@@ -87,6 +132,7 @@ export class UsersService {
           OR: [
             { name: { contains: params.search, mode: 'insensitive' } },
             { email: { contains: params.search, mode: 'insensitive' } },
+            { phone: { contains: params.search, mode: 'insensitive' } },
           ],
         }
       : {};
@@ -103,6 +149,7 @@ export class UsersService {
           phone: true,
           isActive: true,
           emailVerifiedAt: true,
+          phoneVerifiedAt: true,
           createdAt: true,
           roles: { select: { name: true } },
         },

@@ -37,7 +37,7 @@ export class NotificationsService {
         where: { id: input.userId },
         select: { email: true, phone: true },
       });
-      email ??= user?.email;
+      email ??= user?.email ?? undefined;
       phone ??= user?.phone ?? undefined;
     }
 

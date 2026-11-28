@@ -28,7 +28,7 @@ export class TokenService {
     private readonly config: ConfigService<Env, true>,
   ) {}
 
-  async signAccess(userId: string, email: string): Promise<string> {
+  async signAccess(userId: string, email: string | null): Promise<string> {
     return this.jwt.signAsync(
       { sub: userId, email },
       {

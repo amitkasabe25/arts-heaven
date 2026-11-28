@@ -226,6 +226,26 @@ export function useLogin() {
   });
 }
 
+/** Passwordless customer sign-in: request a code, then verify it. */
+export function useRequestPhoneOtp() {
+  return useMutation({
+    mutationFn: (phone: string) =>
+      apiClient.post<{ accepted: true }>("/auth/phone/request-otp", { phone }),
+  });
+}
+
+export function useVerifyPhoneOtp() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (input: { phone: string; code: string }) =>
+      apiClient.post<ApiAuthSession>("/auth/phone/verify-otp", input),
+    onSuccess: (session) => {
+      setAuthSession(session);
+      invalidate();
+    },
+  });
+}
+
 export function useRegister() {
   return useMutation({
     mutationFn: (input: { name: string; email: string; password: string; phone?: string }) =>
