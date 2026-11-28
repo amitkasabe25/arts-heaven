@@ -63,6 +63,21 @@ export interface GiftOptions {
   couponCode: string;
 }
 
+export type DeliveryAddressMode = "new" | "saved";
+
+export interface DeliveryAddressChoice {
+  mode: DeliveryAddressMode;
+  addressId?: string;
+}
+
+export interface DeliveryDraft {
+  recipientName: string;
+  recipientPhone: string;
+  address: string;
+  city: string;
+  pincode: string;
+}
+
 export interface Address {
   id: string;
   label: string;
@@ -120,6 +135,14 @@ export interface PlaceOrderResult {
 
 const DEFAULT_GIFT: GiftOptions = { wrapId: "", cardMessage: "", cardFrom: "", couponCode: "" };
 const DEFAULT_PREFS: Preferences = { newsletter: true, smsUpdates: false, occasionReminders: true };
+const DEFAULT_DELIVERY_CHOICE: DeliveryAddressChoice = { mode: "new" };
+const DEFAULT_DELIVERY_DRAFT: DeliveryDraft = {
+  recipientName: "",
+  recipientPhone: "",
+  address: "",
+  city: "",
+  pincode: "",
+};
 
 const BIRTHDAY_KEY = "artsheaven:v1:birthday";
 const PREFS_KEY = "artsheaven:v1:prefs";
@@ -165,6 +188,8 @@ interface StoreValue {
   // Local draft / preferences
   wishlist: string[];
   gift: GiftOptions;
+  deliveryChoice: DeliveryAddressChoice;
+  deliveryDraft: DeliveryDraft;
   profile: Profile;
   prefs: Preferences;
 
@@ -192,6 +217,9 @@ interface StoreValue {
   toggleWishlist: (productId: string) => boolean;
   isWishlisted: (productId: string) => boolean;
   setGift: (patch: Partial<GiftOptions>) => void;
+  setDeliveryChoice: (choice: DeliveryAddressChoice) => void;
+  setDeliveryDraft: (patch: Partial<DeliveryDraft>) => void;
+  clearDeliveryFlow: () => void;
 
   // Orders (server-backed)
   orders: Order[];
@@ -239,6 +267,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const [wishlist, setWishlist] = useState<string[]>(() => readLocal(WISHLIST_KEY, []));
   const [gift, setGiftState] = useState<GiftOptions>(DEFAULT_GIFT);
+  const [deliveryChoice, setDeliveryChoiceState] =
+    useState<DeliveryAddressChoice>(DEFAULT_DELIVERY_CHOICE);
+  const [deliveryDraft, setDeliveryDraftState] = useState<DeliveryDraft>(DEFAULT_DELIVERY_DRAFT);
   const [birthday, setBirthday] = useState<string>(() => readLocal(BIRTHDAY_KEY, ""));
   const [prefs, setPrefsState] = useState<Preferences>(() => readLocal(PREFS_KEY, DEFAULT_PREFS));
 
@@ -387,6 +418,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [setCartCoupon],
   );
 
+  // Deliberately in-memory: every order starts with a fresh "enter a different
+  // address" choice so a saved address is never reused implicitly.
+  const setDeliveryChoice = useCallback((choice: DeliveryAddressChoice) => {
+    setDeliveryChoiceState(choice);
+  }, []);
+
+  const setDeliveryDraft = useCallback((patch: Partial<DeliveryDraft>) => {
+    setDeliveryDraftState((current) => ({ ...current, ...patch }));
+  }, []);
+
+  const clearDeliveryFlow = useCallback(() => {
+    setDeliveryChoiceState(DEFAULT_DELIVERY_CHOICE);
+    setDeliveryDraftState(DEFAULT_DELIVERY_DRAFT);
+  }, []);
+
   const toggleWishlist = useCallback(
     (productId: string) => {
       const adding = !wishlist.includes(productId);
@@ -513,6 +559,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       cartCouponCode: cartResult.couponCode,
       wishlist,
       gift,
+      deliveryChoice,
+      deliveryDraft,
       profile,
       prefs,
       user: meQuery.data ?? undefined,
@@ -531,6 +579,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       toggleWishlist,
       isWishlisted,
       setGift,
+      setDeliveryChoice,
+      setDeliveryDraft,
+      clearDeliveryFlow,
       orders,
       placeOrder,
       setProfile,
@@ -548,6 +599,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       cartResult,
       wishlist,
       gift,
+      deliveryChoice,
+      deliveryDraft,
       profile,
       prefs,
       meQuery.data,
@@ -566,6 +619,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       toggleWishlist,
       isWishlisted,
       setGift,
+      setDeliveryChoice,
+      setDeliveryDraft,
+      clearDeliveryFlow,
       orders,
       placeOrder,
       setProfile,

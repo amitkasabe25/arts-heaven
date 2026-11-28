@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Banknote, CreditCard, Gift, Lock, ShoppingBag, Smartphone } from "lucide-react";
+import { Banknote, CreditCard, Gift, Lock, MapPin, ShoppingBag, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 
 import { DevOtpNotice } from "@/components/site/DevOtpNotice";
@@ -13,7 +13,12 @@ import { formatINR } from "@/lib/format";
 import { resolveImage } from "@/lib/images";
 import { mapQuote } from "@/lib/mappers";
 import { EMPTY_TOTALS } from "@/lib/pricing";
-import { useCartTotals, useStore } from "@/lib/store";
+import {
+  useCartTotals,
+  useStore,
+  type DeliveryAddressChoice,
+  type DeliveryAddressMode,
+} from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/checkout")({
@@ -56,6 +61,8 @@ const PAYMENT_METHODS = [
 interface FormState {
   customerPhone: string;
   otpCode: string;
+  addressMode: DeliveryAddressMode;
+  addressId: string;
   recipientName: string;
   recipientPhone: string;
   address: string;
@@ -92,16 +99,21 @@ function validate(
   validSlotIds: string[],
   otpCode: string,
   phoneVerified: boolean,
+  hasSavedAddress: boolean,
 ): Errors {
   const e: Errors = {};
   if (!PHONE_RE.test(f.customerPhone)) e.customerPhone = "Enter a 10-digit mobile number.";
   if (!phoneVerified && !/^\d{6}$/.test(otpCode))
     e.otpCode = "Verify your number with the 6-digit code.";
-  if (f.recipientName.trim().length < 2) e.recipientName = "Who is this gift for?";
-  if (!PHONE_RE.test(f.recipientPhone)) e.recipientPhone = "Enter a 10-digit mobile number.";
-  if (f.address.trim().length < 8) e.address = "Enter the full street address.";
-  if (f.city.trim().length < 2) e.city = "Enter the city.";
-  if (!PIN_RE.test(f.pincode)) e.pincode = "Enter a valid 6-digit pincode.";
+  if (f.addressMode === "saved") {
+    if (!hasSavedAddress) e.addressId = "Choose a saved address or enter a different one.";
+  } else {
+    if (f.recipientName.trim().length < 2) e.recipientName = "Who is this gift for?";
+    if (!PHONE_RE.test(f.recipientPhone)) e.recipientPhone = "Enter a 10-digit mobile number.";
+    if (f.address.trim().length < 8) e.address = "Enter the full street address.";
+    if (f.city.trim().length < 2) e.city = "Enter the city.";
+    if (!PIN_RE.test(f.pincode)) e.pincode = "Enter a valid 6-digit pincode.";
+  }
   if (!f.date || f.date < earliestDate() || f.date > latestDate())
     e.date = "Pick a date within the next 30 days.";
   if (!validSlotIds.includes(f.slotId)) e.slotId = "Choose a delivery slot.";
@@ -155,6 +167,11 @@ function CheckoutPage() {
     user,
     requestPhoneOtp,
     loginWithPhone,
+    deliveryChoice,
+    setDeliveryChoice,
+    deliveryDraft,
+    setDeliveryDraft,
+    clearDeliveryFlow,
   } = useStore();
   const navigate = useNavigate();
   const { mutateAsync: requestQuote } = useCheckoutQuote();
@@ -164,11 +181,13 @@ function CheckoutPage() {
   const [form, setForm] = useState<FormState>(() => ({
     customerPhone: "",
     otpCode: "",
-    recipientName: "",
-    recipientPhone: "",
-    address: "",
-    city: "",
-    pincode: "",
+    addressMode: deliveryChoice.mode === "saved" ? "saved" : "new",
+    addressId: deliveryChoice.mode === "saved" ? (deliveryChoice.addressId ?? "") : "",
+    recipientName: deliveryDraft.recipientName,
+    recipientPhone: deliveryDraft.recipientPhone,
+    address: deliveryDraft.address,
+    city: deliveryDraft.city,
+    pincode: deliveryDraft.pincode,
     date: "",
     slotId: "",
     payment: "RAZORPAY",
@@ -189,27 +208,23 @@ function CheckoutPage() {
 
   useEffect(() => {
     if (!hydrated) return;
-    const addr = profile.addresses[0];
     setForm((f) => ({
       ...f,
       date: f.date || earliestDate(),
       slotId: f.slotId || slots[0]?.id || "",
       customerPhone: f.customerPhone || profile.phone || user?.phone || "",
-      ...(addr && !f.address
-        ? {
-            recipientName: addr.name,
-            recipientPhone: addr.phone,
-            address: addr.address,
-            city: addr.city,
-            pincode: addr.pincode,
-          }
-        : {}),
     }));
-  }, [hydrated, profile, slots, user?.phone]);
+  }, [hydrated, slots, profile.phone, user?.phone]);
+
+  const savedAddresses = profile.addresses;
+  const selectedSavedAddress =
+    form.addressMode === "saved" ? savedAddresses.find((a) => a.id === form.addressId) : undefined;
+  const effectivePincode =
+    form.addressMode === "saved" ? (selectedSavedAddress?.pincode ?? "") : form.pincode;
+  const effectiveAddressId = form.addressMode === "saved" ? selectedSavedAddress?.id : undefined;
 
   const wrap = wraps.find((w) => w.id === gift.wrapId);
   const slot = slots.find((s) => s.id === form.slotId);
-  const primaryAddress = profile.addresses[0];
   const estimate = useCartTotals({
     wrapId: gift.wrapId,
     ...(slot ? { slotId: slot.id } : {}),
@@ -220,13 +235,13 @@ function CheckoutPage() {
   // pricing input changes; the button stays enabled but the authoritative
   // quote is re-checked when the order is placed.
   useEffect(() => {
-    if (!PIN_RE.test(form.pincode) || !form.date || !form.slotId) return;
+    if (!PIN_RE.test(effectivePincode) || !form.date || !form.slotId) return;
     let active = true;
     const selectedSlot = slots.find((s) => s.id === form.slotId);
     const selectedWrap = wraps.find((w) => w.id === gift.wrapId);
     void requestQuote({
-      ...(primaryAddress ? { addressId: primaryAddress.id } : {}),
-      pincode: form.pincode,
+      ...(effectiveAddressId ? { addressId: effectiveAddressId } : {}),
+      pincode: effectivePincode,
       deliveryDate: form.date,
       ...(selectedSlot ? { slotId: selectedSlot.serverId } : {}),
       ...(selectedWrap ? { giftWrapId: selectedWrap.serverId } : {}),
@@ -242,14 +257,14 @@ function CheckoutPage() {
       active = false;
     };
   }, [
-    form.pincode,
+    effectivePincode,
+    effectiveAddressId,
     form.date,
     form.slotId,
     gift.wrapId,
     cartCouponCode,
     slots,
     wraps,
-    primaryAddress,
     requestQuote,
   ]);
 
@@ -265,6 +280,15 @@ function CheckoutPage() {
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((f) => ({ ...f, [key]: value }));
+    if (
+      key === "recipientName" ||
+      key === "recipientPhone" ||
+      key === "address" ||
+      key === "city" ||
+      key === "pincode"
+    ) {
+      setDeliveryDraft({ [key]: value });
+    }
     if (errors[key]) setErrors((e) => ({ ...e, [key]: undefined }));
     if (key === "pincode" || key === "date" || key === "slotId") setQuote(null);
     if (key === "customerPhone") {
@@ -273,6 +297,45 @@ function CheckoutPage() {
       setDevCode("");
       setForm((f) => ({ ...f, otpCode: "" }));
     }
+  };
+
+  const chooseAddressMode = (mode: DeliveryAddressMode) => {
+    const choice: DeliveryAddressChoice =
+      mode === "saved"
+        ? { mode: "saved", addressId: selectedSavedAddress?.id ?? savedAddresses[0]?.id ?? "" }
+        : { mode: "new" };
+    setForm((f) => ({
+      ...f,
+      addressMode: choice.mode,
+      addressId: choice.addressId ?? "",
+      ...(choice.mode === "new"
+        ? {
+            recipientName: deliveryDraft.recipientName,
+            recipientPhone: deliveryDraft.recipientPhone,
+            address: deliveryDraft.address,
+            city: deliveryDraft.city,
+            pincode: deliveryDraft.pincode,
+          }
+        : {}),
+    }));
+    setDeliveryChoice(choice);
+    setErrors((e) => ({
+      ...e,
+      addressId: undefined,
+      recipientName: undefined,
+      recipientPhone: undefined,
+      address: undefined,
+      city: undefined,
+      pincode: undefined,
+    }));
+    setQuote(null);
+  };
+
+  const chooseSavedAddress = (addressId: string) => {
+    setForm((f) => ({ ...f, addressMode: "saved", addressId }));
+    setDeliveryChoice({ mode: "saved", addressId });
+    setErrors((e) => ({ ...e, addressId: undefined }));
+    setQuote(null);
   };
 
   const sendOtp = async () => {
@@ -336,7 +399,7 @@ function CheckoutPage() {
     const alreadySaved = profile.addresses.some(
       (a) => a.address === form.address.trim() && a.pincode === form.pincode,
     );
-    if (isAuthenticated && form.saveAddress && !alreadySaved) {
+    if (isAuthenticated && form.addressMode === "new" && form.saveAddress && !alreadySaved) {
       await setProfile({
         addresses: [
           {
@@ -352,6 +415,8 @@ function CheckoutPage() {
         ],
       });
     }
+    // A fresh order must ask again; never carry this choice or draft to the next cart.
+    clearDeliveryFlow();
     await navigate({ to: "/order/$id", params: { id: orderNumber }, replace: true });
   };
 
@@ -427,6 +492,7 @@ function CheckoutPage() {
       slots.map((s) => s.id),
       form.otpCode,
       phoneVerified,
+      !!selectedSavedAddress,
     );
     setErrors(found);
     const first = Object.keys(found)[0];
@@ -445,18 +511,34 @@ function CheckoutPage() {
       ]
         .filter(Boolean)
         .join("\n");
+      const recipient =
+        form.addressMode === "saved" && selectedSavedAddress
+          ? {
+              name: selectedSavedAddress.name,
+              phone: selectedSavedAddress.phone,
+              addressLine: selectedSavedAddress.address,
+              city: selectedSavedAddress.city,
+              pincode: selectedSavedAddress.pincode,
+            }
+          : {
+              name: form.recipientName.trim(),
+              phone: form.recipientPhone,
+              addressLine: form.address.trim(),
+              city: form.city.trim(),
+              pincode: form.pincode,
+            };
       const result = await placeOrder({
-        ...(profile.addresses[0] ? { addressId: profile.addresses[0].id } : {}),
-        pincode: form.pincode,
+        ...(effectiveAddressId ? { addressId: effectiveAddressId } : {}),
+        pincode: effectivePincode,
         deliveryDate: form.date,
         ...(selectedSlot ? { slotId: selectedSlot.serverId } : {}),
         ...(selectedWrap ? { giftWrapId: selectedWrap.serverId } : {}),
         ...(cartCouponCode ? {} : {}),
         customerPhone: form.customerPhone,
-        recipientName: form.recipientName.trim(),
-        recipientPhone: form.recipientPhone,
-        addressLine: form.address.trim(),
-        city: form.city.trim(),
+        recipientName: recipient.name,
+        recipientPhone: recipient.phone,
+        addressLine: recipient.addressLine,
+        city: recipient.city,
         ...(cardMessage ? { cardMessage } : {}),
         paymentProvider: form.payment,
       });
@@ -558,104 +640,164 @@ function CheckoutPage() {
           </Section>
 
           <Section step={2} title="Deliver to">
-            {profile.addresses.length > 0 && (
-              <div className="mb-5 flex flex-wrap gap-2">
-                {profile.addresses.map((a) => (
+            <p className="mb-4 text-sm text-muted-foreground">
+              Choose how you want to deliver this gift. A saved address is only used if you select
+              it.
+            </p>
+            <div
+              className="grid gap-3 sm:grid-cols-2"
+              role="radiogroup"
+              aria-label="Delivery address choice"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={form.addressMode === "new"}
+                onClick={() => chooseAddressMode("new")}
+                className={cn(
+                  "rounded-2xl border-2 p-4 text-left transition",
+                  form.addressMode === "new"
+                    ? "border-primary bg-secondary"
+                    : "border-border hover:border-lilac",
+                )}
+              >
+                <p className="font-medium">Enter a different address</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Add a new recipient and full address below.
+                </p>
+              </button>
+              {savedAddresses.length > 0 && (
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={form.addressMode === "saved"}
+                  onClick={() => chooseAddressMode("saved")}
+                  className={cn(
+                    "rounded-2xl border-2 p-4 text-left transition",
+                    form.addressMode === "saved"
+                      ? "border-primary bg-secondary"
+                      : "border-border hover:border-lilac",
+                  )}
+                >
+                  <p className="font-medium">Use a saved address</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {savedAddresses.length} saved address{savedAddresses.length === 1 ? "" : "es"}{" "}
+                    available.
+                  </p>
+                </button>
+              )}
+            </div>
+            {errors.addressId && (
+              <p id="f-addressId" className="mt-2 text-xs text-destructive">
+                {errors.addressId}
+              </p>
+            )}
+
+            {form.addressMode === "saved" ? (
+              <div className="mt-5 space-y-2" role="radiogroup" aria-label="Saved address">
+                {savedAddresses.map((a) => (
                   <button
                     key={a.id}
                     type="button"
-                    onClick={() => {
-                      setForm((f) => ({
-                        ...f,
-                        recipientName: a.name,
-                        recipientPhone: a.phone,
-                        address: a.address,
-                        city: a.city,
-                        pincode: a.pincode,
-                      }));
-                      setErrors((e) => ({
-                        ...e,
-                        recipientName: undefined,
-                        recipientPhone: undefined,
-                        address: undefined,
-                        city: undefined,
-                        pincode: undefined,
-                      }));
-                    }}
+                    role="radio"
+                    aria-checked={form.addressId === a.id}
+                    onClick={() => chooseSavedAddress(a.id)}
                     className={cn(
-                      "rounded-2xl border-2 px-4 py-2 text-left text-xs transition",
-                      form.address === a.address && form.pincode === a.pincode
+                      "flex w-full items-start gap-3 rounded-2xl border-2 px-4 py-3 text-left transition",
+                      form.addressId === a.id
                         ? "border-primary bg-secondary"
                         : "border-border hover:border-lilac",
                     )}
                   >
-                    <p className="font-medium">{a.label}</p>
-                    <p className="text-muted-foreground">
-                      {a.city} · {a.pincode}
-                    </p>
+                    <MapPin className="mt-0.5 size-4 shrink-0 text-primary" />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium">
+                        {a.label} · {a.name}
+                      </span>
+                      <span className="block text-xs text-muted-foreground">
+                        {a.address}, {a.city} {a.pincode}
+                      </span>
+                    </span>
                   </button>
                 ))}
+                {savedAddresses.length === 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    No saved address yet. Switch to “Enter a different address” to continue.
+                  </p>
+                )}
               </div>
+            ) : (
+              <>
+                <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                  <Field id="recipientName" label="Recipient's name" error={errors.recipientName}>
+                    <Input
+                      id="f-recipientName"
+                      value={form.recipientName}
+                      onChange={(v) => set("recipientName", v)}
+                      invalid={!!errors.recipientName}
+                    />
+                  </Field>
+                  <Field
+                    id="recipientPhone"
+                    label="Recipient's mobile"
+                    error={errors.recipientPhone}
+                  >
+                    <Input
+                      id="f-recipientPhone"
+                      inputMode="numeric"
+                      maxLength={10}
+                      value={form.recipientPhone}
+                      onChange={(v) => set("recipientPhone", v.replace(/\D/g, ""))}
+                      invalid={!!errors.recipientPhone}
+                    />
+                  </Field>
+                  <Field
+                    id="address"
+                    label="Address"
+                    error={errors.address}
+                    className="sm:col-span-2"
+                  >
+                    <Input
+                      id="f-address"
+                      autoComplete="street-address"
+                      placeholder="House no., street, landmark"
+                      value={form.address}
+                      onChange={(v) => set("address", v)}
+                      invalid={!!errors.address}
+                    />
+                  </Field>
+                  <Field id="city" label="City" error={errors.city}>
+                    <Input
+                      id="f-city"
+                      autoComplete="address-level2"
+                      value={form.city}
+                      onChange={(v) => set("city", v)}
+                      invalid={!!errors.city}
+                    />
+                  </Field>
+                  <Field id="pincode" label="Pincode" error={errors.pincode}>
+                    <Input
+                      id="f-pincode"
+                      inputMode="numeric"
+                      autoComplete="postal-code"
+                      maxLength={6}
+                      value={form.pincode}
+                      onChange={(v) => set("pincode", v.replace(/\D/g, ""))}
+                      invalid={!!errors.pincode}
+                    />
+                  </Field>
+                </div>
+                <label className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={form.saveAddress}
+                    onChange={(e) => set("saveAddress", e.target.checked)}
+                    className="size-4 accent-[var(--color-primary)]"
+                  />
+                  Save this address for next time
+                </label>
+              </>
             )}
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field id="recipientName" label="Recipient's name" error={errors.recipientName}>
-                <Input
-                  id="f-recipientName"
-                  value={form.recipientName}
-                  onChange={(v) => set("recipientName", v)}
-                  invalid={!!errors.recipientName}
-                />
-              </Field>
-              <Field id="recipientPhone" label="Recipient's mobile" error={errors.recipientPhone}>
-                <Input
-                  id="f-recipientPhone"
-                  inputMode="numeric"
-                  maxLength={10}
-                  value={form.recipientPhone}
-                  onChange={(v) => set("recipientPhone", v.replace(/\D/g, ""))}
-                  invalid={!!errors.recipientPhone}
-                />
-              </Field>
-              <Field id="address" label="Address" error={errors.address} className="sm:col-span-2">
-                <Input
-                  id="f-address"
-                  autoComplete="street-address"
-                  placeholder="House no., street, landmark"
-                  value={form.address}
-                  onChange={(v) => set("address", v)}
-                  invalid={!!errors.address}
-                />
-              </Field>
-              <Field id="city" label="City" error={errors.city}>
-                <Input
-                  id="f-city"
-                  autoComplete="address-level2"
-                  value={form.city}
-                  onChange={(v) => set("city", v)}
-                  invalid={!!errors.city}
-                />
-              </Field>
-              <Field id="pincode" label="Pincode" error={errors.pincode}>
-                <Input
-                  id="f-pincode"
-                  inputMode="numeric"
-                  autoComplete="postal-code"
-                  maxLength={6}
-                  value={form.pincode}
-                  onChange={(v) => set("pincode", v.replace(/\D/g, ""))}
-                  invalid={!!errors.pincode}
-                />
-              </Field>
-            </div>
-            <label className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
-              <input
-                type="checkbox"
-                checked={form.saveAddress}
-                onChange={(e) => set("saveAddress", e.target.checked)}
-                className="size-4 accent-[var(--color-primary)]"
-              />
-              Save this address for next time
-            </label>
           </Section>
 
           <Section step={3} title="Delivery date & slot">
