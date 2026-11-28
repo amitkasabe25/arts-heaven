@@ -212,7 +212,6 @@ function useInvalidate() {
 }
 
 export function useLogin() {
-  const invalidate = useInvalidate();
   return useMutation({
     mutationFn: (input: { email: string; password: string; admin?: boolean }) =>
       apiClient.post<ApiAuthSession>(input.admin ? "/auth/admin/login" : "/auth/login", {
@@ -221,7 +220,6 @@ export function useLogin() {
       }),
     onSuccess: (session) => {
       setAuthSession(session);
-      invalidate();
     },
   });
 }
@@ -235,14 +233,20 @@ export function useRequestPhoneOtp() {
 }
 
 export function useVerifyPhoneOtp() {
-  const invalidate = useInvalidate();
   return useMutation({
     mutationFn: (input: { phone: string; code: string }) =>
       apiClient.post<ApiAuthSession>("/auth/phone/verify-otp", input),
     onSuccess: (session) => {
       setAuthSession(session);
-      invalidate();
     },
+  });
+}
+
+/** Carries a guest's items into the user cart after sign-in. */
+export function useMergeCart() {
+  return useMutation({
+    mutationFn: (guestToken: string) =>
+      apiClient.post<{ merged: number }>("/cart/merge", { guestToken }),
   });
 }
 

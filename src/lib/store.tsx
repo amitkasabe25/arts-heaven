@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useMemo, useState, type ReactNo
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { getGuestToken } from "@/lib/api";
 import type { Category, Order, Product } from "@/lib/catalog";
 import {
   useAccessToken,
@@ -11,6 +12,7 @@ import {
   useCartMutations,
   useCategories,
   useLogin,
+  useMergeCart,
   useLogout,
   useMe,
   useOrders,
@@ -233,6 +235,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const logoutMutation = useLogout();
   const profileMutation = useUpdateProfile();
   const addressMutations = useAddressMutations();
+  const mergeCartMutation = useMergeCart();
 
   const [wishlist, setWishlist] = useState<string[]>(() => readLocal(WISHLIST_KEY, []));
   const [gift, setGiftState] = useState<GiftOptions>(DEFAULT_GIFT);
@@ -242,6 +245,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries();
   }, [queryClient]);
+
+  // Signing in switches the API from the guest-token cart to the user cart.
+  // Merge the guest items first, otherwise refreshing queries makes the
+  // checkout items disappear as soon as the session is established.
+  const completeLogin = useCallback(async () => {
+    try {
+      await mergeCartMutation.mutateAsync(getGuestToken());
+    } catch {
+      // The session is still valid if the cart could not be restored.
+    }
+    refresh();
+  }, [mergeCartMutation, refresh]);
 
   const products = useMemo(() => (productsQuery.data ?? []).map(mapProduct), [productsQuery.data]);
   const categories = useMemo(
@@ -451,9 +466,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const login = useCallback(
     async (email: string, password: string, admin = false) => {
       await loginMutation.mutateAsync({ email, password, admin });
-      refresh();
+      await completeLogin();
     },
-    [loginMutation, refresh],
+    [completeLogin, loginMutation],
   );
 
   const requestPhoneOtp = useCallback(
@@ -466,9 +481,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const loginWithPhone = useCallback(
     async (phone: string, code: string) => {
       await verifyOtpMutation.mutateAsync({ phone, code });
-      refresh();
+      await completeLogin();
     },
-    [refresh, verifyOtpMutation],
+    [completeLogin, verifyOtpMutation],
   );
 
   const register = useCallback(
