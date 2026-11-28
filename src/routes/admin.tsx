@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, Outlet, useRouterState } from "@tanstack/react-router";
 import {
   Boxes,
   ClipboardList,
@@ -63,6 +63,8 @@ function AdminPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const isOrderDetail = pathname.startsWith("/admin/order/");
 
   const isStaff = !!user?.roles?.some((role) => STAFF_ROLES.has(role));
 
@@ -161,7 +163,9 @@ function AdminPage() {
           <div className="mb-5 flex items-center justify-between gap-3">
             <div>
               <h1 className="font-display text-3xl text-plum">
-                {SECTIONS.find((item) => item.id === section)?.label}
+                {isOrderDetail
+                  ? "Order detail"
+                  : SECTIONS.find((item) => item.id === section)?.label}
               </h1>
               <p className="text-sm text-muted-foreground">Signed in as {user?.email ?? "staff"}</p>
             </div>
@@ -178,16 +182,22 @@ function AdminPage() {
             </select>
           </div>
 
-          {section === "dashboard" && <DashboardSection />}
-          {section === "catalogue" && <CatalogueSection />}
-          {section === "orders" && <OrdersSection />}
-          {section === "inventory" && <InventorySection />}
-          {section === "coupons" && <CouponsSection />}
-          {section === "shipping" && <ShippingSection />}
-          {section === "reviews" && <ReviewsSection />}
-          {section === "banners" && <BannersSection />}
-          {section === "settings" && <SettingsSection />}
-          {section === "users" && <UsersSection />}
+          {isOrderDetail ? (
+            <Outlet />
+          ) : (
+            <>
+              {section === "dashboard" && <DashboardSection />}
+              {section === "catalogue" && <CatalogueSection />}
+              {section === "orders" && <OrdersSection />}
+              {section === "inventory" && <InventorySection />}
+              {section === "coupons" && <CouponsSection />}
+              {section === "shipping" && <ShippingSection />}
+              {section === "reviews" && <ReviewsSection />}
+              {section === "banners" && <BannersSection />}
+              {section === "settings" && <SettingsSection />}
+              {section === "users" && <UsersSection />}
+            </>
+          )}
         </main>
       </div>
     </div>
@@ -577,7 +587,7 @@ function DashboardSection() {
           rows={(Array.isArray(data.recentOrders) ? data.recentOrders : []).map((order: Row) => [
             <Link
               key="link"
-              to="/order/$id"
+              to="/admin/order/$id"
               params={{ id: str(order.orderNumber) }}
               className="text-primary hover:underline"
             >
@@ -820,7 +830,7 @@ function OrdersSection() {
         rows={(data?.items ?? []).map((order) => [
           <Link
             key="link"
-            to="/order/$id"
+            to="/admin/order/$id"
             params={{ id: str(order.orderNumber) }}
             className="text-primary hover:underline"
           >

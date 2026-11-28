@@ -89,27 +89,33 @@ export class OrdersService {
     return this.serialize(order);
   }
 
-  async getById(id: string) {
-    const order = await this.prisma.order.findUnique({ where: { id }, include: ORDER_INCLUDE });
+  /** Admin lookups accept either the internal id or the public order number so
+   * staff links can use the number customers see. Both fields are unique. */
+  async getById(idOrNumber: string) {
+    const order = await this.prisma.order.findFirst({
+      where: { OR: [{ id: idOrNumber }, { orderNumber: idOrNumber }] },
+      include: ORDER_INCLUDE,
+    });
     if (!order) throw new NotFoundException('Order not found');
     return order;
   }
 
-  async statusHistory(orderId: string) {
-    await this.getById(orderId);
+  async statusHistory(idOrNumber: string) {
+    const order = await this.getById(idOrNumber);
     return this.prisma.orderStatusHistory.findMany({
-      where: { orderId },
+      where: { orderId: order.id },
       orderBy: { createdAt: 'asc' },
     });
   }
 
   async updateStatus(
-    orderId: string,
+    idOrNumber: string,
     to: OrderStatus,
     note: string | undefined,
     actorId: string,
   ) {
-    const order = await this.getById(orderId);
+    const order = await this.getById(idOrNumber);
+    const orderId = order.id;
     assertTransition(order.status, to);
     if (to === OrderStatus.REFUNDED) {
       const paidPayments = await this.prisma.payment.count({
@@ -158,12 +164,12 @@ export class OrdersService {
     if (userId && order.userId !== userId) throw new NotFoundException('Order not found');
     if (!([OrderStatus.PENDING, OrderStatus.PAYMENT_PENDING, OrderStatus.CONFIRMED] as OrderStatus[]).includes(order.status))
       throw new BadRequestException('This order can no longer be cancelled');
-    return this.updateStatus(orderId, OrderStatus.CANCELLED, reason ?? 'Cancelled by customer', actorId ?? 'customer');
+    return this.updateStatus(order.id, OrderStatus.CANCELLED, reason ?? 'Cancelled by customer', actorId ?? 'customer');
   }
 
-  async setAdminNotes(orderId: string, note: string) {
-    await this.getById(orderId);
-    const order = await this.prisma.order.update({ where: { id: orderId }, data: { adminNotes: note } });
+  async setAdminNotes(idOrNumber: string, note: string) {
+    const found = await this.getById(idOrNumber);
+    const order = await this.prisma.order.update({ where: { id: found.id }, data: { adminNotes: note } });
     return { adminNotes: order.adminNotes };
   }
 
