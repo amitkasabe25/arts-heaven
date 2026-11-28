@@ -27,7 +27,7 @@ import {
   useWraps,
   promoFromSettings,
 } from "@/lib/api-hooks";
-import type { ApiOrder, ApiProduct } from "@/lib/api-types";
+import type { ApiOrder, ApiPhoneOtpRequest, ApiProduct } from "@/lib/api-types";
 import {
   mapCart,
   mapCategory,
@@ -172,7 +172,7 @@ interface StoreValue {
   user: ReturnType<typeof useMe>["data"];
   isAuthenticated: boolean;
   login: (email: string, password: string, admin?: boolean) => Promise<void>;
-  requestPhoneOtp: (phone: string) => Promise<void>;
+  requestPhoneOtp: (phone: string) => Promise<ApiPhoneOtpRequest>;
   loginWithPhone: (phone: string, code: string) => Promise<void>;
   register: (input: {
     name: string;
@@ -472,9 +472,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const requestPhoneOtp = useCallback(
-    async (phone: string) => {
-      await requestOtpMutation.mutateAsync(phone);
-    },
+    async (phone: string) => requestOtpMutation.mutateAsync(phone),
     [requestOtpMutation],
   );
 

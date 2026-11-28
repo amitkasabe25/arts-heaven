@@ -177,6 +177,12 @@ export interface ApiAuthSession {
   user: ApiAuthUser;
 }
 
+/** `devCode` is only present when the API is running outside production. */
+export interface ApiPhoneOtpRequest {
+  accepted: true;
+  devCode?: string;
+}
+
 export interface ApiAddress {
   id: string;
   label: string;

@@ -3,6 +3,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Banknote, CreditCard, Gift, Lock, ShoppingBag, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 
+import { DevOtpNotice } from "@/components/site/DevOtpNotice";
 import { EmptyState } from "@/components/site/EmptyState";
 import { SummaryRows } from "@/components/site/OrderSummary";
 import { Button } from "@/components/ui/button";
@@ -179,6 +180,7 @@ function CheckoutPage() {
   const [otpSent, setOtpSent] = useState(false);
   const [sendingOtp, setSendingOtp] = useState(false);
   const [verifiedPhone, setVerifiedPhone] = useState("");
+  const [devCode, setDevCode] = useState("");
 
   const phoneVerified =
     !!form.customerPhone &&
@@ -268,6 +270,7 @@ function CheckoutPage() {
     if (key === "customerPhone") {
       setOtpSent(false);
       setVerifiedPhone("");
+      setDevCode("");
       setForm((f) => ({ ...f, otpCode: "" }));
     }
   };
@@ -280,7 +283,8 @@ function CheckoutPage() {
     }
     setSendingOtp(true);
     try {
-      await requestPhoneOtp(form.customerPhone);
+      const result = await requestPhoneOtp(form.customerPhone);
+      if (result.devCode) setDevCode(result.devCode);
       setOtpSent(true);
       setErrors((e) => ({ ...e, otpCode: undefined }));
       toast.success("Code sent to your mobile number");
@@ -542,6 +546,7 @@ function CheckoutPage() {
                       {submitting ? "Checking…" : "Verify"}
                     </Button>
                   </div>
+                  <DevOtpNotice code={devCode} />
                 </Field>
               )}
             </div>

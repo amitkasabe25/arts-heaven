@@ -28,6 +28,7 @@ import type {
   ApiGiftWrap,
   ApiOrder,
   ApiPaymentSession,
+  ApiPhoneOtpRequest,
   ApiPlaceOrderResult,
   ApiProduct,
   ApiReview,
@@ -228,7 +229,7 @@ export function useLogin() {
 export function useRequestPhoneOtp() {
   return useMutation({
     mutationFn: (phone: string) =>
-      apiClient.post<{ accepted: true }>("/auth/phone/request-otp", { phone }),
+      apiClient.post<ApiPhoneOtpRequest>("/auth/phone/request-otp", { phone }),
   });
 }
 

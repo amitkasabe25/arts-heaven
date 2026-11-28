@@ -28,7 +28,7 @@ export class PhoneOtpService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  async request(phone: string): Promise<{ accepted: true }> {
+  async request(phone: string): Promise<{ accepted: true; devCode?: string }> {
     const now = new Date();
     const recent = await this.prisma.phoneOtpChallenge.findFirst({
       where: { phone, createdAt: { gte: new Date(now.getTime() - RESEND_COOLDOWN_MS) } },
@@ -56,7 +56,12 @@ export class PhoneOtpService {
     });
 
     await this.deliver(phone, code);
-    return { accepted: true };
+
+    // Dev-only convenience for local testing. Production never receives the
+    // code in the API response, even if NODE_ENV is misconfigured on the client.
+    const devCode =
+      this.config.get('NODE_ENV', { infer: true }) === 'production' ? undefined : code;
+    return { accepted: true, ...(devCode ? { devCode } : {}) };
   }
 
   /** Throws when the code is wrong, expired or already used. */

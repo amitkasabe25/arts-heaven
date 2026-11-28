@@ -3,8 +3,10 @@ import { LogOut, Package, UserRound } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
+import { DevOtpNotice } from "@/components/site/DevOtpNotice";
 import { PageHeader } from "@/components/site/PageHeader";
 import { Button } from "@/components/ui/button";
+import type { ApiPhoneOtpRequest } from "@/lib/api-types";
 import { useStore } from "@/lib/store";
 
 export const Route = createFileRoute("/account")({
@@ -186,12 +188,13 @@ function AuthForms({
   requestPhoneOtp,
   loginWithPhone,
 }: {
-  requestPhoneOtp: (phone: string) => Promise<void>;
+  requestPhoneOtp: (phone: string) => Promise<ApiPhoneOtpRequest>;
   loginWithPhone: (phone: string, code: string) => Promise<void>;
 }) {
   const [step, setStep] = useState<"phone" | "code">("phone");
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
+  const [devCode, setDevCode] = useState("");
   const [busy, setBusy] = useState(false);
 
   const requestCode = async (event: FormEvent<HTMLFormElement>) => {
@@ -202,7 +205,8 @@ function AuthForms({
     }
     setBusy(true);
     try {
-      await requestPhoneOtp(phone);
+      const result = await requestPhoneOtp(phone);
+      if (result.devCode) setDevCode(result.devCode);
       setStep("code");
       toast.success("We've sent a 6-digit code to your number");
     } catch (error) {
@@ -288,6 +292,7 @@ function AuthForms({
                   autoFocus
                 />
               </label>
+              <DevOtpNotice code={devCode} />
               <Button type="submit" variant="hero" size="lg" className="w-full" disabled={busy}>
                 {busy ? "Verifying…" : "Verify & sign in"}
               </Button>
@@ -296,6 +301,7 @@ function AuthForms({
                 onClick={() => {
                   setStep("phone");
                   setCode("");
+                  setDevCode("");
                 }}
                 className="w-full text-center text-sm text-muted-foreground hover:text-foreground"
               >
